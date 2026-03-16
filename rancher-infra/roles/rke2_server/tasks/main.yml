@@ -1,0 +1,113 @@
+---
+# ============================================================
+# Role : rke2_server (control plane)
+# Bootstrap sur cp-node1, puis join sur cp-node2/3
+# ============================================================
+
+- name: Télécharger le script d'installation RKE2
+  get_url:
+    url: https://get.rke2.io
+    dest: /tmp/install-rke2.sh
+    mode: '0755'
+
+- name: Installer RKE2 server
+  environment:
+    INSTALL_RKE2_VERSION: "{{ rke2_version }}"
+  command: /tmp/install-rke2.sh
+  args:
+    creates: /usr/local/bin/rke2
+
+- name: Créer le répertoire de configuration RKE2
+  file:
+    path: /etc/rancher/rke2
+    state: directory
+    mode: '0750'
+
+# -------------------------------------------------------
+# Bootstrap node (cp-node1 uniquement)
+# -------------------------------------------------------
+- name: Déployer config RKE2 (bootstrap node)
+  template:
+    src: rke2-server-bootstrap.yaml.j2
+    dest: /etc/rancher/rke2/config.yaml
+    mode: '0640'
+  when: rke2_bootstrap | default(false)
+
+- name: Démarrer RKE2 server sur le bootstrap node
+  systemd:
+    name: rke2-server
+    enabled: yes
+    state: started
+  when: rke2_bootstrap | default(false)
+
+- name: Attendre que l'API K8s soit disponible (bootstrap)
+  wait_for:
+    port: 6443
+    host: "{{ ansible_host }}"
+    delay: 10
+    timeout: 180
+  when: rke2_bootstrap | default(false)
+
+# -------------------------------------------------------
+# Autres control plane nodes (cp-node2, cp-node3)
+# -------------------------------------------------------
+- name: Déployer config RKE2 (autres CP nodes)
+  template:
+    src: rke2-server-join.yaml.j2
+    dest: /etc/rancher/rke2/config.yaml
+    mode: '0640'
+  when: not (rke2_bootstrap | default(false))
+
+- name: Démarrer RKE2 server sur les autres CP nodes
+  systemd:
+    name: rke2-server
+    enabled: yes
+    state: started
+  when: not (rke2_bootstrap | default(false))
+
+- name: Attendre que le nœud soit prêt
+  wait_for:
+    port: 6443
+    host: "{{ ansible_host }}"
+    delay: 10
+    timeout: 180
+  when: not (rke2_bootstrap | default(false))
+
+# -------------------------------------------------------
+# Configuration kubectl (bootstrap node uniquement)
+# -------------------------------------------------------
+- name: Lier kubectl depuis RKE2
+  file:
+    src: /var/lib/rancher/rke2/bin/kubectl
+    dest: /usr/local/bin/kubectl
+    state: link
+  when: rke2_bootstrap | default(false)
+
+- name: Exporter KUBECONFIG dans .bashrc
+  lineinfile:
+    path: /root/.bashrc
+    line: "export KUBECONFIG=/etc/rancher/rke2/rke2.yaml"
+    state: present
+  when: rke2_bootstrap | default(false)
+
+- name: Configurer bash-completion pour kubectl
+  lineinfile:
+    path: /root/.bashrc
+    line: "source <(kubectl completion bash)"
+    state: present
+  when: rke2_bootstrap | default(false)
+
+- name: Récupérer le kubeconfig depuis le bootstrap node
+  fetch:
+    src: /etc/rancher/rke2/rke2.yaml
+    dest: /tmp/rke2-kubeconfig.yaml
+    flat: yes
+  when: rke2_bootstrap | default(false)
+
+- name: Remplacer l'IP 127.0.0.1 par la VIP dans le kubeconfig local
+  replace:
+    path: /tmp/rke2-kubeconfig.yaml
+    regexp: '127\.0\.0\.1'
+    replace: "{{ vip_address }}"
+  delegate_to: localhost
+  when: rke2_bootstrap | default(false)

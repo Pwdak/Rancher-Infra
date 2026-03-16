@@ -1,0 +1,29 @@
+---
+# ============================================================
+# Playbook 04 — RKE2 Workers (7 nœuds)
+# On peut les déployer en parallèle (pas de serial)
+# ============================================================
+- name: Déploiement des workers RKE2
+  hosts: workers
+  become: yes
+  roles:
+    - rke2_agent
+
+# Vérification finale depuis cp-node1
+- name: Vérifier que tous les workers ont rejoint le cluster
+  hosts: cp-node1
+  become: yes
+  tasks:
+    - name: Attendre que tous les nœuds soient Ready
+      command: kubectl get nodes --no-headers
+      environment:
+        KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+      register: all_nodes
+      until: all_nodes.stdout_lines | select('search', 'Ready') | list | length == 10
+      retries: 30
+      delay: 15
+      changed_when: false
+
+    - name: Afficher tous les nœuds du cluster
+      debug:
+        msg: "{{ all_nodes.stdout_lines }}"

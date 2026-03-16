@@ -1,0 +1,50 @@
+# cert-manager values.yaml
+# Généré par Ansible
+
+# Installer les CRDs via Helm (alternative à kubectl apply)
+installCRDs: false   # on les applique séparément pour éviter les conflits
+
+# Réplication HA
+replicaCount: 2
+
+# Resources
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Webhook
+webhook:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+# CA Injector
+cainjector:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
+# Logs
+global:
+  logLevel: 2
+
+# Métriques Prometheus (si tu as une stack de monitoring)
+prometheus:
+  enabled: false
+  # servicemonitor:
+  #   enabled: true
+  #   namespace: monitoring

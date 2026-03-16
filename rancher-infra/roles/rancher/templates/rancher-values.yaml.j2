@@ -1,0 +1,85 @@
+# rancher values.yaml
+# Généré par Ansible — versionner ce fichier dans Git
+
+# -------------------------------------------------------
+# Accès
+# -------------------------------------------------------
+hostname: {{ rancher_hostname }}
+
+# Mot de passe initial (sera changé à la première connexion)
+bootstrapPassword: "{{ rancher_bootstrap_password }}"
+
+# -------------------------------------------------------
+# Certificats — CA interne
+# -------------------------------------------------------
+ingress:
+  tls:
+    source: secret           # utilise le secret tls-rancher-ingress créé par Ansible
+
+# Indiquer à Rancher qu'on utilise une CA privée
+privateCA: true              # lit le secret tls-ca (cacerts.pem)
+
+# -------------------------------------------------------
+# Haute disponibilité
+# -------------------------------------------------------
+replicas: {{ rancher_replicas }}
+
+# Forcer 1 pod Rancher par nœud control plane
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key: app
+              operator: In
+              values:
+                - rancher
+        topologyKey: kubernetes.io/hostname
+
+# -------------------------------------------------------
+# Resources
+# -------------------------------------------------------
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# -------------------------------------------------------
+# Audit logs
+# -------------------------------------------------------
+auditLog:
+  # 0=désactivé, 1=metadata, 2=request body, 3=request+response
+  level: 1
+  destination: hostPath
+  hostPath: /var/log/rancher/audit
+  maxAge: 30       # jours de rétention
+  maxBackup: 10
+  maxSize: 100     # Mo par fichier
+
+# -------------------------------------------------------
+# Features
+# -------------------------------------------------------
+features: "multi-cluster-management=true"
+
+# -------------------------------------------------------
+# Proxy sortant (si ton infra est derrière un proxy)
+# -------------------------------------------------------
+# proxy: "http://proxy.mon-domaine.local:3128"
+# noProxy: "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.mon-domaine.local"
+
+# -------------------------------------------------------
+# Métriques Prometheus (si stack monitoring installée)
+# -------------------------------------------------------
+# monitoring:
+#   enabled: true
+
+# -------------------------------------------------------
+# Tolérations (si tes CP nodes ont des taints)
+# -------------------------------------------------------
+# tolerations:
+#   - key: "node-role.kubernetes.io/control-plane"
+#     operator: "Exists"
+#     effect: "NoSchedule"

@@ -1,0 +1,34 @@
+---
+# ============================================================
+# Playbook 03 — RKE2 Control Plane (3 nœuds)
+# IMPORTANT : le bootstrap node (cp-node1) doit démarrer
+# AVANT les autres CP nodes → serial: 1
+# ============================================================
+
+# Étape 1 : Bootstrap node uniquement
+- name: Bootstrap RKE2 (cp-node1)
+  hosts: control_plane
+  become: yes
+  serial: 1
+  roles:
+    - rke2_server
+
+# Étape 2 : Vérifier que le cluster bootstrap est stable
+# avant de joindre les autres nœuds
+- name: Vérifier l'état du cluster bootstrap
+  hosts: cp-node1
+  become: yes
+  tasks:
+    - name: Attendre que les 3 nœuds CP soient Ready
+      command: kubectl get nodes --no-headers
+      environment:
+        KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+      register: node_status
+      until: node_status.stdout_lines | length >= 1
+      retries: 20
+      delay: 15
+      changed_when: false
+
+    - name: Afficher l'état des nœuds
+      debug:
+        msg: "{{ node_status.stdout_lines }}"

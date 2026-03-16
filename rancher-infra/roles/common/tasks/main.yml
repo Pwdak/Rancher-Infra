@@ -1,0 +1,103 @@
+---
+# ============================================================
+# Role : common
+# Prépare chaque VM (swap, modules noyau, sysctl, firewall)
+# ============================================================
+
+- name: Désactiver le swap immédiatement
+  command: swapoff -a
+  when: ansible_swaptotal_mb > 0
+
+- name: Supprimer le swap dans /etc/fstab
+  replace:
+    path: /etc/fstab
+    regexp: '^([^#].*?\sswap\s+sw\s+.*)$'
+    replace: '# \1'
+
+- name: Charger les modules noyau nécessaires
+  modprobe:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - br_netfilter
+    - overlay
+
+- name: Persister les modules au démarrage
+  copy:
+    dest: /etc/modules-load.d/rke2.conf
+    content: |
+      br_netfilter
+      overlay
+    mode: '0644'
+
+- name: Appliquer les paramètres sysctl pour K8s
+  sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    state: present
+    reload: yes
+    sysctl_file: /etc/sysctl.d/99-rke2.conf
+  loop:
+    - { key: "net.bridge.bridge-nf-call-iptables",  value: "1" }
+    - { key: "net.bridge.bridge-nf-call-ip6tables", value: "1" }
+    - { key: "net.ipv4.ip_forward",                 value: "1" }
+
+- name: Installer les paquets utilitaires
+  package:
+    name:
+      - curl
+      - wget
+      - vim
+      - bash-completion
+      - open-iscsi    # requis pour certains CSI drivers
+      - nfs-common    # si tu utilises NFS comme stockage
+    state: present
+
+- name: Ouvrir les ports firewall (control plane)
+  firewalld:
+    port: "{{ item }}"
+    permanent: yes
+    state: enabled
+    immediate: yes
+  loop:
+    - "9345/tcp"      # RKE2 registration
+    - "6443/tcp"      # K8s API
+    - "2379-2380/tcp" # etcd
+    - "10250/tcp"     # Kubelet
+    - "10257/tcp"     # kube-controller-manager
+    - "10259/tcp"     # kube-scheduler
+    - "8472/udp"      # Canal VXLAN
+    - "179/tcp"       # BGP (si Calico)
+    - "4240/tcp"      # Cilium health
+  when: inventory_hostname in groups['control_plane']
+  ignore_errors: yes  # firewalld peut ne pas être installé
+
+- name: Ouvrir les ports firewall (workers)
+  firewalld:
+    port: "{{ item }}"
+    permanent: yes
+    state: enabled
+    immediate: yes
+  loop:
+    - "10250/tcp"     # Kubelet
+    - "8472/udp"      # Canal VXLAN
+    - "30000-32767/tcp" # NodePort
+  when: inventory_hostname in groups['workers']
+  ignore_errors: yes
+
+- name: Désactiver SELinux (si présent et bloquant)
+  selinux:
+    state: permissive
+    policy: targeted
+  ignore_errors: yes
+
+- name: Mettre le hostname correctement
+  hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Ajouter les nœuds dans /etc/hosts
+  lineinfile:
+    path: /etc/hosts
+    line: "{{ hostvars[item]['ansible_host'] }} {{ item }}"
+    state: present
+  loop: "{{ groups['k8s_nodes'] }}"

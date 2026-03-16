@@ -1,0 +1,115 @@
+#---------------------------------------------------------------------
+# /etc/haproxy/haproxy.cfg
+# Généré par Ansible — ne pas modifier manuellement
+# Rôle : Load Balancer RKE2 + Rancher
+#---------------------------------------------------------------------
+
+global
+    log         /dev/log local0
+    log         /dev/log local1 notice
+    chroot      /var/lib/haproxy
+    stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners
+    stats timeout 30s
+    user        haproxy
+    group       haproxy
+    daemon
+
+    ssl-default-bind-ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384
+    ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+
+    maxconn     50000
+    nbthread    4
+
+#---------------------------------------------------------------------
+defaults
+#---------------------------------------------------------------------
+defaults
+    log     global
+    mode    tcp
+    option  tcplog
+    option  dontlognull
+    option  tcp-check
+    retries 3
+    timeout connect     5s
+    timeout client      50s
+    timeout server      50s
+    timeout check       5s
+    maxconn 10000
+
+#---------------------------------------------------------------------
+# Page de stats HAProxy
+#---------------------------------------------------------------------
+listen stats
+    bind *:{{ haproxy_stats_port }}
+    mode http
+    stats enable
+    stats uri /stats
+    stats realm HAProxy\ Statistics
+    stats auth admin:{{ haproxy_stats_password }}
+    stats refresh 10s
+    stats show-legends
+    stats show-node
+
+#---------------------------------------------------------------------
+# RKE2 Registration API — port 9345
+#---------------------------------------------------------------------
+frontend rke2-registration
+    bind *:9345
+    mode tcp
+    default_backend rke2-registration-nodes
+
+backend rke2-registration-nodes
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for host in groups['control_plane'] %}
+    server {{ host }} {{ hostvars[host]['ansible_host'] }}:9345 check inter 2s rise 2 fall 3
+{% endfor %}
+
+#---------------------------------------------------------------------
+# Kubernetes API Server — port 6443
+#---------------------------------------------------------------------
+frontend k8s-api
+    bind *:6443
+    mode tcp
+    default_backend k8s-api-nodes
+
+backend k8s-api-nodes
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for host in groups['control_plane'] %}
+    server {{ host }} {{ hostvars[host]['ansible_host'] }}:6443 check inter 2s rise 2 fall 3
+{% endfor %}
+
+#---------------------------------------------------------------------
+# Rancher / Ingress HTTP — port 80
+#---------------------------------------------------------------------
+frontend rancher-http
+    bind *:80
+    mode tcp
+    default_backend rancher-http-nodes
+
+backend rancher-http-nodes
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for host in groups['control_plane'] %}
+    server {{ host }} {{ hostvars[host]['ansible_host'] }}:80 check inter 2s rise 2 fall 3
+{% endfor %}
+
+#---------------------------------------------------------------------
+# Rancher / Ingress HTTPS — port 443
+#---------------------------------------------------------------------
+frontend rancher-https
+    bind *:443
+    mode tcp
+    default_backend rancher-https-nodes
+
+backend rancher-https-nodes
+    mode tcp
+    balance roundrobin
+    option tcp-check
+{% for host in groups['control_plane'] %}
+    server {{ host }} {{ hostvars[host]['ansible_host'] }}:443 check inter 2s rise 2 fall 3
+{% endfor %}

@@ -1,0 +1,9 @@
+---
+# ============================================================
+# Playbook 01 — Préparation de toutes les VMs
+# ============================================================
+- name: Préparation des nœuds K8s
+  hosts: k8s_nodes
+  become: yes
+  roles:
+    - common

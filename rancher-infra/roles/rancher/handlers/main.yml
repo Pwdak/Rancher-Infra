@@ -1,0 +1,8 @@
+---
+- name: Update CA certificates Debian
+  command: update-ca-certificates
+  ignore_errors: yes
+
+- name: Update CA certificates RHEL
+  command: update-ca-trust
+  ignore_errors: yes

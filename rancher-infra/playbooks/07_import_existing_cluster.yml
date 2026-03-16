@@ -1,0 +1,185 @@
+---
+# ============================================================
+# Playbook 07 — Importer un cluster K8s existant dans Rancher
+#
+# Utiliser ce playbook si le cluster tourne déjà (K3s, EKS,
+# GKE, AKS, RKE2 standalone...) et que tu veux juste
+# le superviser depuis Rancher sans le re-provisionner.
+#
+# Usage :
+#   ansible-playbook playbooks/07_import_existing_cluster.yml \
+#     -i inventory/hosts.yml \
+#     -e "import_cluster_name=mon-cluster-existant" \
+#     -e "import_kubeconfig=/chemin/vers/kubeconfig.yaml" \
+#     --ask-vault-pass
+# ============================================================
+
+- name: Importer un cluster existant dans Rancher
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - "{{ playbook_dir }}/../group_vars/all.yml"
+    - "{{ playbook_dir }}/../group_vars/vault.yml"
+
+  vars:
+    import_cluster_name: "{{ import_cluster_name | mandatory }}"
+    import_kubeconfig: "{{ import_kubeconfig | mandatory }}"
+
+  tasks:
+
+    # -------------------------------------------------------
+    # 1. Créer l'entrée cluster dans Rancher (type import)
+    # -------------------------------------------------------
+    - name: "Créer le cluster import {{ import_cluster_name }}"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusters"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          type: "cluster"
+          name: "{{ import_cluster_name }}"
+          description: "Cluster importé via Ansible"
+          genericEngineConfig:
+            driverName: "imported"
+        validate_certs: false
+        status_code: [200, 201, 409]
+      register: import_result
+      delegate_to: localhost
+
+    - name: "Récupérer l'ID si le cluster existe déjà"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusters?name={{ import_cluster_name }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+        validate_certs: false
+      register: existing_cluster
+      when: import_result.status == 409
+
+    - name: "Stocker l'ID du cluster"
+      set_fact:
+        import_cluster_id: >-
+          {{
+            import_result.json.id
+            if import_result.status in [200, 201]
+            else existing_cluster.json.data[0].id
+          }}
+
+    - name: "ID du cluster : {{ import_cluster_id }}"
+      debug:
+        msg: "Cluster ID : {{ import_cluster_id }}"
+
+    # -------------------------------------------------------
+    # 2. Générer le manifest d'import
+    # -------------------------------------------------------
+    - name: "Générer le registration token"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusterregistrationtokens"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          type: "clusterRegistrationToken"
+          clusterId: "{{ import_cluster_id }}"
+        validate_certs: false
+        status_code: [200, 201]
+      register: reg_token
+
+    - name: "Attendre que le manifest soit disponible"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusterregistrationtokens?clusterId={{ import_cluster_id }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+        validate_certs: false
+      register: manifest_check
+      until:
+        - manifest_check.json.data | length > 0
+        - manifest_check.json.data[0].manifestUrl is defined
+      retries: 15
+      delay: 10
+
+    - name: "Stocker l'URL du manifest"
+      set_fact:
+        manifest_url: "{{ manifest_check.json.data[0].manifestUrl }}"
+
+    - name: "URL du manifest d'import"
+      debug:
+        msg: "manifest_url : {{ manifest_url }}"
+
+    # -------------------------------------------------------
+    # 3. Appliquer le manifest sur le cluster distant
+    # -------------------------------------------------------
+    - name: "Télécharger le manifest d'import"
+      uri:
+        url: "{{ manifest_url }}"
+        method: GET
+        validate_certs: false
+        return_content: yes
+      register: import_manifest
+
+    - name: "Sauvegarder le manifest localement"
+      copy:
+        content: "{{ import_manifest.content }}"
+        dest: "/tmp/import-{{ import_cluster_name }}.yaml"
+        mode: '0644'
+
+    - name: "Appliquer le manifest sur le cluster distant"
+      command: >
+        kubectl apply -f /tmp/import-{{ import_cluster_name }}.yaml
+        --kubeconfig={{ import_kubeconfig }}
+      delegate_to: localhost
+
+    # -------------------------------------------------------
+    # 4. Attendre que le cluster soit Active
+    # -------------------------------------------------------
+    - name: "Attendre que {{ import_cluster_name }} soit Active"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusters/{{ import_cluster_id }}"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+        validate_certs: false
+      register: import_status
+      until: import_status.json.state == "active"
+      retries: 40
+      delay: 30
+
+    - name: "Cluster {{ import_cluster_name }} importé avec succès ✓"
+      debug:
+        msg:
+          - "Cluster : {{ import_cluster_name }}"
+          - "ID      : {{ import_cluster_id }}"
+          - "State   : {{ import_status.json.state }}"
+
+    # -------------------------------------------------------
+    # 5. Récupérer le kubeconfig Rancher du cluster importé
+    # -------------------------------------------------------
+    - name: "Générer le kubeconfig Rancher"
+      uri:
+        url: "{{ rancher_api_url }}/v3/clusters/{{ import_cluster_id }}?action=generateKubeconfig"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+        body_format: json
+        body: {}
+        validate_certs: false
+        status_code: [200, 201]
+      register: kubeconfig_import
+
+    - name: "Sauvegarder le kubeconfig Rancher"
+      copy:
+        content: "{{ kubeconfig_import.json.config }}"
+        dest: "/tmp/kubeconfig-{{ import_cluster_name }}.yaml"
+        mode: '0600'
+
+    - name: "Kubeconfig sauvegardé"
+      debug:
+        msg: "Kubeconfig disponible : /tmp/kubeconfig-{{ import_cluster_name }}.yaml"

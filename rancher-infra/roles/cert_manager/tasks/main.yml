@@ -1,0 +1,50 @@
+---
+# ============================================================
+# Role : cert_manager
+# ============================================================
+
+- name: Créer le namespace cert-manager
+  kubernetes.core.k8s:
+    name: "{{ cert_manager_namespace }}"
+    api_version: v1
+    kind: Namespace
+    state: present
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+
+- name: Appliquer les CRDs cert-manager
+  command: >
+    kubectl apply -f
+    https://github.com/cert-manager/cert-manager/releases/download/{{ cert_manager_version }}/cert-manager.crds.yaml
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: false
+
+- name: Déployer le values.yaml cert-manager
+  template:
+    src: cert-manager-values.yaml.j2
+    dest: /tmp/cert-manager-values.yaml
+    mode: '0644'
+
+- name: Installer cert-manager via Helm
+  kubernetes.core.helm:
+    name: cert-manager
+    chart_ref: jetstack/cert-manager
+    chart_version: "{{ cert_manager_version }}"
+    release_namespace: "{{ cert_manager_namespace }}"
+    values_files:
+      - /tmp/cert-manager-values.yaml
+    wait: true
+    wait_timeout: 5m
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+
+- name: Vérifier que les pods cert-manager sont Running
+  command: kubectl -n {{ cert_manager_namespace }} get pods
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  register: cert_manager_pods
+  until: "'Running' in cert_manager_pods.stdout"
+  retries: 15
+  delay: 10
+  changed_when: false

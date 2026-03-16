@@ -1,0 +1,37 @@
+---
+# ============================================================
+# site.yml — Playbook maître
+# Usage complet :
+#   ansible-playbook playbooks/site.yml \
+#     -i inventory/hosts.yml --ask-vault-pass
+#
+# Déploiement partiel (tags) :
+#   --tags prepare       → préparation des VMs
+#   --tags haproxy       → HAProxy + Keepalived
+#   --tags rke2          → tous les nœuds RKE2
+#   --tags rke2_cp       → control plane uniquement
+#   --tags rke2_workers  → workers uniquement
+#   --tags rancher       → Helm + cert-manager + Rancher
+#   --tags downstream    → clusters downstream (après token API)
+# ============================================================
+
+- import_playbook: 01_prepare.yml
+  tags: [prepare]
+
+- import_playbook: 02_haproxy.yml
+  tags: [haproxy]
+
+- import_playbook: 03_rke2_control_plane.yml
+  tags: [rke2, rke2_cp]
+
+- import_playbook: 04_rke2_workers.yml
+  tags: [rke2, rke2_workers]
+
+- import_playbook: 05_rancher.yml
+  tags: [rancher]
+
+# NOTE : downstream nécessite un token API généré manuellement
+# après la première connexion à Rancher. Lancer séparément :
+#   ansible-playbook playbooks/site.yml --tags downstream
+- import_playbook: 06_downstream_clusters.yml
+  tags: [downstream]

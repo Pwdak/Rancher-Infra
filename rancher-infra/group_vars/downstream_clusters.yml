@@ -1,0 +1,58 @@
+---
+# ============================================================
+# Variables des clusters downstream
+# ============================================================
+
+rancher_api_url: "https://{{ rancher_hostname }}"
+
+# Token API Rancher (généré après la première connexion)
+# Menu : Account & API Keys → Create API Key
+rancher_api_token: "{{ vault_rancher_api_token }}"
+
+# Définition des clusters downstream
+# Chaque cluster peut avoir ses propres nœuds et rôles
+downstream_clusters:
+  - name: "prod-app-1"
+    description: "Cluster production applicatif zone 1"
+    kubernetes_version: "v1.28.8+rke2r1"
+    cni: "canal"
+    nodes:
+      - host: 192.168.2.11
+        hostname: prod1-cp1
+        roles: [etcd, controlplane]
+      - host: 192.168.2.12
+        hostname: prod1-cp2
+        roles: [etcd, controlplane]
+      - host: 192.168.2.13
+        hostname: prod1-cp3
+        roles: [etcd, controlplane]
+      - host: 192.168.2.21
+        hostname: prod1-wk1
+        roles: [worker]
+      - host: 192.168.2.22
+        hostname: prod1-wk2
+        roles: [worker]
+      - host: 192.168.2.23
+        hostname: prod1-wk3
+        roles: [worker]
+
+  - name: "prod-app-2"
+    description: "Cluster production applicatif zone 2"
+    kubernetes_version: "v1.28.8+rke2r1"
+    cni: "canal"
+    nodes:
+      - host: 192.168.3.11
+        hostname: prod2-cp1
+        roles: [etcd, controlplane]
+      - host: 192.168.3.12
+        hostname: prod2-cp2
+        roles: [etcd, controlplane]
+      - host: 192.168.3.13
+        hostname: prod2-cp3
+        roles: [etcd, controlplane]
+      - host: 192.168.3.21
+        hostname: prod2-wk1
+        roles: [worker]
+      - host: 192.168.3.22
+        hostname: prod2-wk2
+        roles: [worker]

@@ -1,0 +1,41 @@
+---
+# ============================================================
+# Role : keepalived
+# VIP flottante entre haproxy-master et haproxy-backup
+# ============================================================
+
+- name: Installer keepalived
+  package:
+    name: keepalived
+    state: present
+
+- name: Activer ip_nonlocal_bind (pour HAProxy + Keepalived)
+  sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: "1"
+    state: present
+    reload: yes
+    sysctl_file: /etc/sysctl.d/99-keepalived.conf
+
+- name: Déployer la configuration keepalived
+  template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart keepalived
+
+- name: Activer et démarrer keepalived
+  systemd:
+    name: keepalived
+    enabled: yes
+    state: started
+
+- name: Autoriser VRRP dans le firewall
+  firewalld:
+    rich_rule: "rule protocol value='vrrp' accept"
+    permanent: yes
+    state: enabled
+    immediate: yes
+  ignore_errors: yes

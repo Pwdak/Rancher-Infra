@@ -1,0 +1,98 @@
+---
+# ============================================================
+# Playbook 06 — Ajout de clusters downstream via l'API Rancher
+#
+# Prérequis :
+#   - Rancher installé et accessible
+#   - Token API généré dans Rancher UI :
+#       Account & API Keys → Create API Key
+#   - Token stocké dans vault.yml (vault_rancher_api_token)
+#
+# Usage :
+#   # Tous les clusters définis dans downstream_clusters.yml
+#   ansible-playbook playbooks/06_downstream_clusters.yml \
+#     -i inventory/hosts.yml \
+#     --ask-vault-pass
+#
+#   # Un seul cluster
+#   ansible-playbook playbooks/06_downstream_clusters.yml \
+#     -i inventory/hosts.yml \
+#     -e "target_cluster=prod-app-1" \
+#     --ask-vault-pass
+# ============================================================
+
+- name: Ajout des clusters downstream dans Rancher
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - "{{ playbook_dir }}/../group_vars/all.yml"
+    - "{{ playbook_dir }}/../group_vars/vault.yml"
+    - "{{ playbook_dir }}/../group_vars/downstream_clusters.yml"
+
+  tasks:
+
+    # -------------------------------------------------------
+    # Vérifier la connectivité à l'API Rancher
+    # -------------------------------------------------------
+    - name: Vérifier que l'API Rancher est accessible
+      uri:
+        url: "{{ rancher_api_url }}/v3"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ rancher_api_token }}"
+        validate_certs: false
+        status_code: 200
+      register: rancher_ping
+      failed_when: rancher_ping.status != 200
+
+    - name: API Rancher OK
+      debug:
+        msg: "Rancher {{ rancher_ping.json.serverVersion }} accessible ✓"
+
+    # -------------------------------------------------------
+    # Filtrer sur un cluster spécifique si -e target_cluster
+    # -------------------------------------------------------
+    - name: Définir la liste des clusters à déployer
+      set_fact:
+        clusters_to_deploy: >-
+          {{
+            downstream_clusters
+            if target_cluster is not defined
+            else downstream_clusters | selectattr('name', 'equalto', target_cluster) | list
+          }}
+
+    - name: Afficher les clusters à déployer
+      debug:
+        msg: "Clusters à déployer : {{ clusters_to_deploy | map(attribute='name') | list }}"
+
+    - name: Erreur si aucun cluster trouvé
+      fail:
+        msg: "Cluster '{{ target_cluster }}' introuvable dans downstream_clusters.yml"
+      when: clusters_to_deploy | length == 0
+
+    # -------------------------------------------------------
+    # Déployer chaque cluster
+    # -------------------------------------------------------
+    - name: Créer et enregistrer chaque cluster downstream
+      include_role:
+        name: downstream_cluster
+      vars:
+        cluster: "{{ item }}"
+      loop: "{{ clusters_to_deploy }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # -------------------------------------------------------
+    # Résumé final
+    # -------------------------------------------------------
+    - name: Résumé des clusters déployés
+      debug:
+        msg:
+          - "========================================"
+          - " Clusters downstream déployés :"
+          - "{% for c in clusters_to_deploy %}"
+          - "  - {{ c.name }} → kubeconfig : /tmp/kubeconfig-{{ c.name }}.yaml"
+          - "{% endfor %}"
+          - "========================================"

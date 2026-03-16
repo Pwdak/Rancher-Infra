@@ -1,0 +1,21 @@
+# /etc/rancher/rke2/config.yaml — CP Node join (cp-node2, cp-node3)
+# Généré par Ansible
+
+server: https://{{ vip_address }}:9345
+
+token: {{ rke2_token }}
+
+tls-san:
+  - {{ vip_address }}
+{% for host in groups['control_plane'] %}
+  - {{ hostvars[host]['ansible_host'] }}
+  - {{ host }}
+{% endfor %}
+  - {{ rancher_hostname }}
+
+cni: {{ rke2_cni }}
+
+etcd-snapshot-schedule-cron: "{{ rke2_etcd_snapshot_cron }}"
+etcd-snapshot-retention: {{ rke2_etcd_snapshot_retention }}
+
+write-kubeconfig-mode: "0640"

@@ -1,0 +1,196 @@
+---
+# ============================================================
+# Role : downstream_cluster
+# Crée un cluster downstream dans Rancher via l'API v3
+# et envoie la commande d'installation sur chaque nœud
+# ============================================================
+
+# -------------------------------------------------------
+# 1. Créer le cluster dans Rancher via l'API
+# -------------------------------------------------------
+- name: "Créer le cluster {{ cluster.name }} dans Rancher"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusters"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      type: "cluster"
+      name: "{{ cluster.name }}"
+      description: "{{ cluster.description | default('') }}"
+      rke2Config:
+        kubernetesVersion: "{{ cluster.kubernetes_version }}"
+        cni: "{{ cluster.cni | default('canal') }}"
+        etcd:
+          snapshotScheduleCron: "0 */6 * * *"
+          snapshotRetention: 10
+    validate_certs: false   # si CA interne non installée sur la machine Ansible
+    status_code: [200, 201, 409]
+  register: cluster_create_result
+  delegate_to: localhost
+
+- name: "Stocker l'ID du cluster {{ cluster.name }}"
+  set_fact:
+    cluster_id: "{{ cluster_create_result.json.id }}"
+  when: cluster_create_result.status in [200, 201]
+
+# Si le cluster existe déjà (409), récupérer son ID
+- name: "Récupérer l'ID si le cluster {{ cluster.name }} existe déjà"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusters?name={{ cluster.name }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+    validate_certs: false
+  register: cluster_existing
+  delegate_to: localhost
+  when: cluster_create_result.status == 409
+
+- name: "Stocker l'ID du cluster existant"
+  set_fact:
+    cluster_id: "{{ cluster_existing.json.data[0].id }}"
+  when: cluster_create_result.status == 409
+
+- name: "Afficher l'ID du cluster {{ cluster.name }}"
+  debug:
+    msg: "Cluster ID : {{ cluster_id }}"
+
+# -------------------------------------------------------
+# 2. Générer un token d'enregistrement (registration token)
+# -------------------------------------------------------
+- name: "Créer le registration token pour {{ cluster.name }}"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusterregistrationtokens"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+      Content-Type: "application/json"
+    body_format: json
+    body:
+      type: "clusterRegistrationToken"
+      clusterId: "{{ cluster_id }}"
+    validate_certs: false
+    status_code: [200, 201]
+  register: reg_token_result
+  delegate_to: localhost
+
+# -------------------------------------------------------
+# 3. Attendre que la commande d'installation soit disponible
+# -------------------------------------------------------
+- name: "Attendre la commande nodeCommand pour {{ cluster.name }}"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusterregistrationtokens?clusterId={{ cluster_id }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+    validate_certs: false
+  register: token_check
+  until:
+    - token_check.json.data is defined
+    - token_check.json.data | length > 0
+    - token_check.json.data[0].nodeCommand is defined
+    - token_check.json.data[0].nodeCommand | length > 0
+  retries: 20
+  delay: 10
+  delegate_to: localhost
+
+- name: "Stocker la nodeCommand pour {{ cluster.name }}"
+  set_fact:
+    node_command_base: "{{ token_check.json.data[0].nodeCommand }}"
+    insecure_node_command: "{{ token_check.json.data[0].insecureNodeCommand }}"
+
+- name: "Afficher la commande de base"
+  debug:
+    msg: "node_command : {{ node_command_base }}"
+
+# -------------------------------------------------------
+# 4. Préparer les nœuds du cluster downstream
+#    (swap, modules, firewall — identique au role common)
+# -------------------------------------------------------
+- name: "Préparer les nœuds de {{ cluster.name }}"
+  include_role:
+    name: common
+  delegate_to: "{{ item.host }}"
+  loop: "{{ cluster.nodes }}"
+  loop_control:
+    loop_var: item
+
+# -------------------------------------------------------
+# 5. Exécuter la commande d'enregistrement sur chaque nœud
+# -------------------------------------------------------
+- name: "Enregistrer les nœuds dans {{ cluster.name }}"
+  shell: >
+    {{ node_command_base }}
+    {% if 'etcd' in item.roles %}--etcd {% endif %}
+    {% if 'controlplane' in item.roles %}--controlplane {% endif %}
+    {% if 'worker' in item.roles %}--worker {% endif %}
+  delegate_to: "{{ item.host }}"
+  loop: "{{ cluster.nodes }}"
+  loop_control:
+    loop_var: item
+    label: "{{ item.hostname }} {{ item.roles }}"
+  async: 300
+  poll: 0
+  register: node_register_jobs
+
+- name: "Attendre la fin de l'enregistrement des nœuds"
+  async_status:
+    jid: "{{ item.ansible_job_id }}"
+  loop: "{{ node_register_jobs.results }}"
+  loop_control:
+    label: "{{ item.item.hostname }}"
+  register: job_result
+  until: job_result.finished
+  retries: 30
+  delay: 15
+  delegate_to: "{{ item.item.host }}"
+
+# -------------------------------------------------------
+# 6. Attendre que le cluster soit Active dans Rancher
+# -------------------------------------------------------
+- name: "Attendre que le cluster {{ cluster.name }} soit Active"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusters/{{ cluster_id }}"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+    validate_certs: false
+  register: cluster_status
+  until: cluster_status.json.state == "active"
+  retries: 40
+  delay: 30
+  delegate_to: localhost
+
+- name: "Cluster {{ cluster.name }} est Active ✓"
+  debug:
+    msg:
+      - "Cluster    : {{ cluster.name }}"
+      - "ID         : {{ cluster_id }}"
+      - "State      : {{ cluster_status.json.state }}"
+      - "K8s version: {{ cluster_status.json.rke2Config.kubernetesVersion }}"
+
+# -------------------------------------------------------
+# 7. Récupérer le kubeconfig du cluster downstream
+# -------------------------------------------------------
+- name: "Générer le kubeconfig pour {{ cluster.name }}"
+  uri:
+    url: "{{ rancher_api_url }}/v3/clusters/{{ cluster_id }}?action=generateKubeconfig"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ rancher_api_token }}"
+      Content-Type: "application/json"
+    body_format: json
+    body: {}
+    validate_certs: false
+    status_code: [200, 201]
+  register: kubeconfig_result
+  delegate_to: localhost
+
+- name: "Sauvegarder le kubeconfig de {{ cluster.name }} en local"
+  copy:
+    content: "{{ kubeconfig_result.json.config }}"
+    dest: "/tmp/kubeconfig-{{ cluster.name }}.yaml"
+    mode: '0600'
+  delegate_to: localhost

@@ -1,0 +1,10 @@
+---
+# ============================================================
+# Playbook 02 — HAProxy + Keepalived (VIP)
+# ============================================================
+- name: Installation HAProxy
+  hosts: haproxy
+  become: yes
+  roles:
+    - haproxy
+    - keepalived

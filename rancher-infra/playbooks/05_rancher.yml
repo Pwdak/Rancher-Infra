@@ -1,0 +1,24 @@
+---
+# ============================================================
+# Playbook 05 — Helm + cert-manager + Rancher
+# Exécuté uniquement sur cp-node1 (le bootstrap node)
+# ============================================================
+- name: Installation Helm, cert-manager et Rancher
+  hosts: cp-node1
+  become: yes
+  roles:
+    - helm
+    - cert_manager
+    - rancher
+
+  post_tasks:
+    - name: Afficher l'URL d'accès à Rancher
+      debug:
+        msg:
+          - "========================================"
+          - " Rancher est installé avec succès !"
+          - "========================================"
+          - " URL     : https://{{ rancher_hostname }}"
+          - " Password: {{ rancher_bootstrap_password }}"
+          - " Kubeconfig local : /tmp/rke2-kubeconfig.yaml"
+          - "========================================"

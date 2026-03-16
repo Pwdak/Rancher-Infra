@@ -1,0 +1,14 @@
+---
+# ============================================================
+# Fichier à chiffrer avec : ansible-vault encrypt group_vars/vault.yml
+# ============================================================
+
+vault_rke2_token: "CHANGEME_token_tres_long_et_aleatoire"
+vault_rancher_bootstrap_password: "CHANGEME_BootstrapPassword!"
+vault_haproxy_stats_password: "CHANGEME_HaproxyStats!"
+vault_keepalived_auth_pass: "CHANGEME_Keepalived!"
+
+# Token API Rancher — à générer après installation :
+# Rancher UI → Account & API Keys → Create API Key
+# Format : token-xxxxx:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+vault_rancher_api_token: "CHANGEME_token-xxxxx:yyyyyyyyyyyy"

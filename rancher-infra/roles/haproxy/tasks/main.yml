@@ -1,0 +1,46 @@
+---
+# ============================================================
+# Role : haproxy
+# ============================================================
+
+- name: Installer HAProxy
+  package:
+    name: haproxy
+    state: present
+
+- name: Déployer la configuration HAProxy
+  template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    owner: root
+    group: root
+    mode: '0644'
+    validate: haproxy -c -f %s
+  notify: Restart haproxy
+
+- name: Activer et démarrer HAProxy
+  systemd:
+    name: haproxy
+    enabled: yes
+    state: started
+
+- name: Autoriser HAProxy à se connecter aux ports (SELinux)
+  seboolean:
+    name: haproxy_connect_any
+    state: yes
+    persistent: yes
+  ignore_errors: yes
+
+- name: Ouvrir les ports HAProxy dans le firewall
+  firewalld:
+    port: "{{ item }}"
+    permanent: yes
+    state: enabled
+    immediate: yes
+  loop:
+    - "80/tcp"
+    - "443/tcp"
+    - "6443/tcp"
+    - "9345/tcp"
+    - "{{ haproxy_stats_port }}/tcp"
+  ignore_errors: yes

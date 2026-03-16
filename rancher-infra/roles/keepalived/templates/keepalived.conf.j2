@@ -1,0 +1,38 @@
+# /etc/keepalived/keepalived.conf
+# Généré par Ansible — ne pas modifier manuellement
+
+# Script de vérification HAProxy
+vrrp_script chk_haproxy {
+    script "killall -0 haproxy"
+    interval 2
+    weight -20
+    fall 3
+    rise 2
+}
+
+vrrp_instance VI_1 {
+    state {{ keepalived_state }}
+    interface {{ vip_interface }}
+    virtual_router_id {{ keepalived_vrid }}
+    priority {{ keepalived_priority }}
+    advert_int 1
+    preempt_delay 5
+
+    authentication {
+        auth_type PASS
+        auth_pass {{ keepalived_auth_pass }}
+    }
+
+    virtual_ipaddress {
+        {{ vip_address }}/24
+    }
+
+    track_script {
+        chk_haproxy
+    }
+
+    # Notification optionnelle par mail
+    # notify_master "/etc/keepalived/notify.sh MASTER"
+    # notify_backup "/etc/keepalived/notify.sh BACKUP"
+    # notify_fault  "/etc/keepalived/notify.sh FAULT"
+}

@@ -1,0 +1,25 @@
+# /etc/rancher/rke2/config.yaml — Bootstrap node (cp-node1)
+# Généré par Ansible
+
+token: {{ rke2_token }}
+
+tls-san:
+  - {{ vip_address }}
+{% for host in groups['control_plane'] %}
+  - {{ hostvars[host]['ansible_host'] }}
+  - {{ host }}
+{% endfor %}
+  - {{ rancher_hostname }}
+
+cni: {{ rke2_cni }}
+
+# Etcd snapshots automatiques
+etcd-snapshot-schedule-cron: "{{ rke2_etcd_snapshot_cron }}"
+etcd-snapshot-retention: {{ rke2_etcd_snapshot_retention }}
+
+# Désactiver le composant nginx ingress intégré
+# (Rancher apporte le sien)
+# disable:
+#   - rke2-ingress-nginx
+
+write-kubeconfig-mode: "0640"

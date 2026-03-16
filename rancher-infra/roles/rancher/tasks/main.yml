@@ -1,0 +1,126 @@
+---
+# ============================================================
+# Role : rancher
+# ============================================================
+
+- name: Créer le namespace cattle-system
+  kubernetes.core.k8s:
+    name: "{{ rancher_namespace }}"
+    api_version: v1
+    kind: Namespace
+    state: present
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+
+# -------------------------------------------------------
+# Copier les certificats CA interne
+# -------------------------------------------------------
+- name: Copier le certificat TLS vers le nœud
+  copy:
+    src: "{{ tls_cert_src }}"
+    dest: /tmp/tls.crt
+    mode: '0600'
+
+- name: Copier la clé TLS vers le nœud
+  copy:
+    src: "{{ tls_key_src }}"
+    dest: /tmp/tls.key
+    mode: '0600'
+
+- name: Copier le certificat CA vers le nœud
+  copy:
+    src: "{{ ca_cert_src }}"
+    dest: /tmp/ca.crt
+    mode: '0600'
+
+# -------------------------------------------------------
+# Créer les secrets K8s
+# -------------------------------------------------------
+- name: Créer le secret TLS rancher-ingress
+  command: >
+    kubectl -n {{ rancher_namespace }} create secret tls tls-rancher-ingress
+    --cert=/tmp/tls.crt
+    --key=/tmp/tls.key
+    --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: false
+
+- name: Créer le secret CA interne
+  command: >
+    kubectl -n {{ rancher_namespace }} create secret generic tls-ca
+    --from-file=cacerts.pem=/tmp/ca.crt
+    --dry-run=client -o yaml | kubectl apply -f -
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: false
+
+# -------------------------------------------------------
+# Installer Rancher via Helm
+# -------------------------------------------------------
+- name: Déployer le values.yaml Rancher
+  template:
+    src: rancher-values.yaml.j2
+    dest: /tmp/rancher-values.yaml
+    mode: '0644'
+
+- name: Installer Rancher via Helm
+  kubernetes.core.helm:
+    name: rancher
+    chart_ref: rancher-stable/rancher
+    chart_version: "{{ rancher_version }}"
+    release_namespace: "{{ rancher_namespace }}"
+    values_files:
+      - /tmp/rancher-values.yaml
+    wait: true
+    wait_timeout: 10m
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+
+# -------------------------------------------------------
+# Labelliser les workers
+# -------------------------------------------------------
+- name: Labelliser les nœuds workers
+  command: kubectl label node {{ item }} node-role.kubernetes.io/worker=worker --overwrite
+  loop: "{{ groups['workers'] }}"
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: false
+
+# -------------------------------------------------------
+# Ajouter la CA aux nœuds du cluster
+# -------------------------------------------------------
+- name: Installer le certificat CA sur les nœuds (Debian/Ubuntu)
+  copy:
+    src: "{{ ca_cert_src }}"
+    dest: /usr/local/share/ca-certificates/mon-domaine-ca.crt
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['k8s_nodes'] }}"
+  notify: Update CA certificates Debian
+
+- name: Installer le certificat CA sur les nœuds (RHEL/Rocky)
+  copy:
+    src: "{{ ca_cert_src }}"
+    dest: /etc/pki/ca-trust/source/anchors/mon-domaine-ca.crt
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['k8s_nodes'] }}"
+  notify: Update CA certificates RHEL
+  ignore_errors: yes
+
+# -------------------------------------------------------
+# Nettoyage des fichiers temporaires sensibles
+# -------------------------------------------------------
+- name: Supprimer les fichiers TLS temporaires
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /tmp/tls.crt
+    - /tmp/tls.key
+    - /tmp/ca.crt
+
+- name: Vérifier le déploiement Rancher
+  command: kubectl -n {{ rancher_namespace }} rollout status deploy/rancher
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: false
